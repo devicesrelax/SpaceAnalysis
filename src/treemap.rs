@@ -59,7 +59,7 @@ fn layout_children_recursive(
     let Some(dir_node) = tree.node(dir_id) else {
         return;
     };
-    if dir_node.children.is_empty() || bounds.width() < 6.0 || bounds.height() < 6.0 {
+    if dir_node.children.is_empty() || bounds.width() < 6.0 || bounds.height() < 6.0 || out.len() >= 3500 {
         return;
     }
 
@@ -91,7 +91,10 @@ fn layout_children_recursive(
     let rects = squarify(&items, bounds, total_size);
 
     for (cid, rect) in rects {
-        if rect.width() < 2.5 || rect.height() < 2.5 {
+        if out.len() >= 3500 {
+            break;
+        }
+        if rect.width() < 4.0 || rect.height() < 4.0 {
             continue;
         }
         let Some(child) = tree.node(cid) else {

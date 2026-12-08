@@ -4,6 +4,7 @@ mod analytics;
 mod icons;
 mod model;
 mod scanner;
+mod sw_backend;
 mod theme;
 mod treemap;
 mod win_utils;
@@ -73,6 +74,7 @@ fn nav_tab_button(
         .response
         .interact(egui::Sense::click());
 
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() && !selected {
         ui.painter().rect_filled(resp.rect, Rounding::same(6.0), theme.hover_bg());
     }
@@ -95,6 +97,7 @@ fn primary_button(ui: &mut egui::Ui, icon: Icon, label: &str, bg: Color32) -> bo
         .response
         .interact(egui::Sense::click());
 
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() {
         ui.painter().rect_filled(
             resp.rect,
@@ -127,11 +130,12 @@ struct SpaceAnalysisApp {
     scanning: bool,
     scan_progress: Option<ScanProgress>,
     scan_result_slot: Arc<Mutex<Option<ScanTree>>>,
-    tree: Option<ScanTree>,
+    tree: Option<Arc<ScanTree>>,
 
     // Navigation & selection
     zoom_root_id: usize,
     selected_id: Option<usize>,
+    scroll_to_selected: bool,
     expanded_dirs: HashSet<usize>,
     right_tab: RightTab,
 
@@ -171,9 +175,13 @@ struct SpaceAnalysisApp {
 
 impl SpaceAnalysisApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        setup_fonts(&cc.egui_ctx);
+        Self::new_with_ctx(&cc.egui_ctx)
+    }
+
+    fn new_with_ctx(ctx: &egui::Context) -> Self {
+        setup_fonts(ctx);
         let theme = load_saved_theme();
-        apply_theme(&cc.egui_ctx, &theme);
+        apply_theme(ctx, &theme);
 
         let drives = list_drives();
         let selected_target = drives
@@ -192,6 +200,7 @@ impl SpaceAnalysisApp {
             tree: None,
             zoom_root_id: 0,
             selected_id: None,
+            scroll_to_selected: false,
             expanded_dirs: HashSet::new(),
             right_tab: RightTab::Treemap,
             filter_text: String::new(),
@@ -266,7 +275,7 @@ impl SpaceAnalysisApp {
         let path = tree.full_path(node_id);
         match move_to_recycle_bin(&path) {
             Ok(()) => {
-                tree.remove_node_from_tree(node_id);
+                Arc::make_mut(tree).remove_node_from_tree(node_id);
                 if self.selected_id == Some(node_id) {
                     self.selected_id = None;
                 }
@@ -283,7 +292,7 @@ impl SpaceAnalysisApp {
         match move_to_recycle_bin(path) {
             Ok(()) => {
                 if let Some(tree) = &mut self.tree {
-                    tree.remove_node_from_tree(node_id);
+                    Arc::make_mut(tree).remove_node_from_tree(node_id);
                 }
                 self.invalidate_caches();
                 self.status_msg = format!("Moved to Recycle Bin: {}", path);
@@ -297,8 +306,14 @@ impl SpaceAnalysisApp {
 
 impl eframe::App for SpaceAnalysisApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.render_ui(ctx);
+    }
+}
+
+impl SpaceAnalysisApp {
+    fn render_ui(&mut self, ctx: &egui::Context) {
         if self.scanning {
-            ctx.request_repaint();
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
             let finished_scan = self
                 .scan_result_slot
                 .try_lock()
@@ -315,7 +330,7 @@ impl eframe::App for SpaceAnalysisApp {
                     scanned.scan_duration_ms as f64 / 1000.0,
                     scanned.skipped_errors
                 );
-                self.tree = Some(scanned);
+                self.tree = Some(Arc::new(scanned));
                 self.zoom_root_id = root_id;
                 self.selected_id = Some(root_id);
                 self.expanded_dirs.clear();
@@ -329,7 +344,7 @@ impl eframe::App for SpaceAnalysisApp {
         }
 
         if self.dup_running {
-            ctx.request_repaint();
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
             let finished_dups = self
                 .dup_slot
                 .try_lock()
@@ -551,7 +566,7 @@ impl eframe::App for SpaceAnalysisApp {
         // Left panel: TreeSize-style Directory Tree
         egui::SidePanel::left("dir_tree_panel")
             .default_width(370.0)
-            .min_width(250.0)
+            .width_range(200.0..=900.0)
             .resizable(true)
             .frame(
                 egui::Frame::none()
@@ -786,7 +801,9 @@ impl SpaceAnalysisApp {
         let mut action_open: Option<String> = None;
         let mut action_copy: Option<String> = None;
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
             let Some(tree) = self.tree.clone() else { return };
             let root_id = tree.root_id;
             self.render_tree_node(
@@ -883,7 +900,9 @@ impl SpaceAnalysisApp {
                 Vec2::new(left_col_w, 20.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.set_clip_rect(ui.available_rect_before_wrap());
+                    ui.set_max_width(left_col_w);
+                    ui.shrink_clip_rect(ui.available_rect_before_wrap());
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     ui.add_space(depth as f32 * 14.0);
 
                     if node.is_dir && !node.children.is_empty() {
@@ -909,9 +928,13 @@ impl SpaceAnalysisApp {
                         icon_widget(ui, Icon::File, 14.0, cat_c);
                     }
 
-                    let sel = ui.add(
-                        egui::SelectableLabel::new(is_selected, &node.name),
-                    );
+                    let sel = ui
+                        .add(egui::SelectableLabel::new(is_selected, &node.name))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if self.scroll_to_selected && is_selected {
+                        sel.scroll_to_me(Some(egui::Align::Center));
+                        self.scroll_to_selected = false;
+                    }
                     if sel.clicked() {
                         *action_select = Some(node_id);
                     }
@@ -967,7 +990,14 @@ impl SpaceAnalysisApp {
         });
 
         if node.is_dir && is_expanded {
-            let max_show = 500;
+            let mut max_show = 500;
+            if let Some(sel_id) = self.selected_id {
+                if let Some(pos) = node.children.iter().position(|&c| c == sel_id) {
+                    if pos >= max_show {
+                        max_show = pos + 1;
+                    }
+                }
+            }
             for &cid in node.children.iter().take(max_show) {
                 self.render_tree_node(
                     ui,
@@ -1018,7 +1048,11 @@ impl SpaceAnalysisApp {
 
             for ancestor_id in tree.ancestors(self.zoom_root_id) {
                 if let Some(an) = tree.node(ancestor_id) {
-                    if ui.button(&an.name).clicked() {
+                    if ui
+                        .button(&an.name)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
                         self.zoom_root_id = ancestor_id;
                         self.selected_id = Some(ancestor_id);
                         self.invalidate_caches();
@@ -1106,6 +1140,9 @@ impl SpaceAnalysisApp {
         let hovered_id = response
             .hover_pos()
             .and_then(|pos| hit_test_treemap(&self.cached_blocks, pos));
+        if hovered_id.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
 
         draw_treemap(
             ui.painter(),
@@ -1147,11 +1184,13 @@ impl SpaceAnalysisApp {
         if response.clicked() {
             if let Some(hid) = hovered_id {
                 self.selected_id = Some(hid);
+                self.scroll_to_selected = true;
                 for anc in tree.ancestors(hid) {
                     if tree.node(anc).is_some_and(|n| n.is_dir) {
                         self.expanded_dirs.insert(anc);
                     }
                 }
+                ui.ctx().request_repaint();
             }
         }
 
@@ -1161,8 +1200,10 @@ impl SpaceAnalysisApp {
                     if hn.is_dir {
                         self.zoom_root_id = hid;
                         self.selected_id = Some(hid);
+                        self.scroll_to_selected = true;
                         self.expanded_dirs.insert(hid);
                         self.invalidate_caches();
+                        ui.ctx().request_repaint();
                     } else {
                         open_in_explorer(&tree.full_path(hid));
                     }
@@ -1212,7 +1253,9 @@ impl SpaceAnalysisApp {
         let muted_c = self.theme.muted_text();
         let text_c = self.theme.text();
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
             ui.columns(2, |cols| {
                 egui::Frame::none()
                     .fill(panel_c)
@@ -1376,7 +1419,9 @@ impl SpaceAnalysisApp {
         ui.separator();
 
         let mut to_delete: Option<(usize, String)> = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
             if self.dup_groups.is_empty() && !self.dup_running {
                 ui.label(
                     egui::RichText::new(
@@ -1458,7 +1503,9 @@ impl SpaceAnalysisApp {
         ui.separator();
 
         let mut to_delete: Option<(usize, String)> = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
             egui::Grid::new("old_temp_grid")
                 .striped(true)
                 .show(ui, |ui| {
@@ -1518,7 +1565,7 @@ impl SpaceAnalysisApp {
                         .add_filter("JSON Snapshot", &["json"])
                         .save_file()
                     {
-                        match serde_json::to_string(tree)
+                        match serde_json::to_string(tree.as_ref())
                             .map_err(|e| e.to_string())
                             .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
                         {
@@ -1562,7 +1609,9 @@ impl SpaceAnalysisApp {
         }
         ui.separator();
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
             egui::Grid::new("snapshot_diff_grid")
                 .striped(true)
                 .show(ui, |ui| {
@@ -1592,7 +1641,9 @@ impl SpaceAnalysisApp {
 
     fn render_appearance_tab(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
             self.render_appearance_controls(ui, &ctx);
         });
     }
@@ -1766,7 +1817,59 @@ fn build_window_icon() -> egui::IconData {
     }
 }
 
-fn main() -> eframe::Result<()> {
+fn show_error_box(title: &str, msg: &str) {
+    let w_title = win_utils::to_wide_null(title);
+    let w_msg = win_utils::to_wide_null(msg);
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+            std::ptr::null_mut(),
+            w_msg.as_ptr(),
+            w_title.as_ptr(),
+            windows_sys::Win32::UI::WindowsAndMessaging::MB_OK
+                | windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+        );
+    }
+}
+
+fn run_software_mode() {
+    let sw_app: std::rc::Rc<std::cell::RefCell<Option<SpaceAnalysisApp>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let sw_app_init = sw_app.clone();
+    let sw_app_draw = sw_app.clone();
+    let bg_color = load_saved_theme().bg();
+
+    if let Err(sw_err) = sw_backend::run_software_app(
+        "SpaceAnalysis — Disk Space Analyzer (Software Mode)",
+        move |ctx| {
+            *sw_app_init.borrow_mut() = Some(SpaceAnalysisApp::new_with_ctx(ctx));
+        },
+        move |ctx| {
+            if let Some(app) = sw_app_draw.borrow_mut().as_mut() {
+                app.render_ui(ctx);
+            }
+        },
+        move || bg_color,
+    ) {
+        show_error_box(
+            "SpaceAnalysis - Startup Error",
+            &format!("Software renderer failed:\n{}", sw_err),
+        );
+    }
+}
+
+fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("{}", info);
+        let _ = std::fs::write("space_panic.log", &msg);
+        show_error_box("SpaceAnalysis - Unexpected Error", &msg);
+    }));
+
+    let force_sw = std::env::args().any(|a| a == "--software");
+    if force_sw {
+        run_software_mode();
+        return;
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
@@ -1776,9 +1879,25 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
+    if let Err(gl_err) = eframe::run_native(
         "SpaceAnalysis",
         options,
         Box::new(|cc| Ok(Box::new(SpaceAnalysisApp::new(cc)))),
-    )
+    ) {
+        // winit forbids creating a second EventLoop in the same process,
+        // so relaunch ourselves directly in --software mode.
+        if let Ok(exe) = std::env::current_exe() {
+            if std::process::Command::new(exe)
+                .arg("--software")
+                .spawn()
+                .is_ok()
+            {
+                return;
+            }
+        }
+        show_error_box(
+            "SpaceAnalysis - Startup Error",
+            &format!("Hardware backend failed and could not relaunch in software mode:\n\n{}", gl_err),
+        );
+    }
 }

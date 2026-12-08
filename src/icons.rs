@@ -363,6 +363,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, color: Color32, tooltip: 
         }
         draw_icon(ui.painter(), rect.shrink(3.0), icon, color);
     }
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let clicked = resp.clicked();
     if !tooltip.is_empty() {
         resp.on_hover_text(tooltip);

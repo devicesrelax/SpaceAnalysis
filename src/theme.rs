@@ -307,7 +307,9 @@ pub fn apply_theme(ctx: &egui::Context, cfg: &ThemeConfig) {
     let family = cfg
         .font
         .family_name()
-        .map(|n| FontFamily::Name(n.into()))
+        .zip(cfg.font.font_path())
+        .filter(|(_, p)| std::path::Path::new(p).exists())
+        .map(|(n, _)| FontFamily::Name(n.into()))
         .unwrap_or(FontFamily::Proportional);
 
     let sz = cfg.font_size.clamp(10.0, 22.0);
