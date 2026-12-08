@@ -683,81 +683,99 @@ impl SpaceAnalysisApp {
         });
 
         let drives_clone = self.drives.clone();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(14.0, 14.0);
-            for d in drives_clone {
-                let used = d.used_bytes();
-                let pct = if d.total_bytes > 0 {
-                    used as f32 / d.total_bytes as f32
-                } else {
-                    0.0
-                };
-                egui::Frame::none()
-                    .fill(panel_c)
-                    .stroke(Stroke::new(1.0_f32, border_c))
-                    .rounding(Rounding::same(10.0))
-                    .inner_margin(16.0)
-                    .show(ui, |ui| {
-                        ui.set_width(245.0);
-                        ui.horizontal(|ui| {
-                            icon_widget(ui, Icon::Drive, 18.0, accent_c);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{} {}",
-                                    d.root,
-                                    if d.label.is_empty() {
-                                        d.type_label()
-                                    } else {
-                                        &d.label
-                                    }
-                                ))
-                                .strong()
-                                .color(text_c),
-                            );
-                        });
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{}  |  {} free of {}",
-                                d.fs_name,
-                                format_bytes(d.free_bytes),
-                                format_bytes(d.total_bytes)
-                            ))
-                            .small()
-                            .color(muted_c),
-                        );
-                        ui.add_space(8.0);
+        let avail_w = ui.available_width();
+        let card_w = 270.0_f32;
+        let cols = ((avail_w / (card_w + 16.0)).floor() as usize).max(1);
 
-                        let bar_color = if pct > 0.88 { ACCENT_RED } else { accent_c };
-                        let (bar_rect, _) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width(), 6.0),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter().rect_filled(bar_rect, 3.0_f32, elev_c);
-                        let fill_rect = egui::Rect::from_min_size(
-                            bar_rect.min,
-                            Vec2::new(bar_rect.width() * pct.clamp(0.0, 1.0), 6.0),
-                        );
-                        ui.painter().rect_filled(fill_rect, 3.0_f32, bar_color);
+        ui.vertical_centered(|ui| {
+            egui::Grid::new("welcome_drives_grid")
+                .num_columns(cols)
+                .spacing(Vec2::new(16.0, 16.0))
+                .show(ui, |ui| {
+                    for (idx, d) in drives_clone.into_iter().enumerate() {
+                        let used = d.used_bytes();
+                        let pct = if d.total_bytes > 0 {
+                            used as f32 / d.total_bytes as f32
+                        } else {
+                            0.0
+                        };
+                        egui::Frame::none()
+                            .fill(panel_c)
+                            .stroke(Stroke::new(1.0_f32, border_c))
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(16.0)
+                            .show(ui, |ui| {
+                                ui.set_min_size(Vec2::new(card_w, 112.0));
+                                ui.set_max_width(card_w);
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        icon_widget(ui, Icon::Drive, 18.0, accent_c);
+                                        let title = format!(
+                                            "{} {}",
+                                            d.root,
+                                            if d.label.is_empty() {
+                                                d.type_label()
+                                            } else {
+                                                &d.label
+                                            }
+                                        );
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(title).strong().color(text_c),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                    ui.add_space(4.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!(
+                                                "{}  |  {} free of {}",
+                                                d.fs_name,
+                                                format_bytes(d.free_bytes),
+                                                format_bytes(d.total_bytes)
+                                            ))
+                                            .small()
+                                            .color(muted_c),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.add_space(10.0);
 
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(format!("{:.0}% used", pct * 100.0))
-                                    .small()
-                                    .color(muted_c),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if primary_button(ui, Icon::Play, "Scan", accent_c) {
-                                        self.start_scan(d.root);
-                                    }
-                                },
-                            );
-                        });
-                    });
-            }
+                                    let bar_color = if pct > 0.88 { ACCENT_RED } else { accent_c };
+                                    let (bar_rect, _) = ui.allocate_exact_size(
+                                        Vec2::new(card_w, 6.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(bar_rect, 3.0_f32, elev_c);
+                                    let fill_rect = egui::Rect::from_min_size(
+                                        bar_rect.min,
+                                        Vec2::new(bar_rect.width() * pct.clamp(0.0, 1.0), 6.0),
+                                    );
+                                    ui.painter().rect_filled(fill_rect, 3.0_f32, bar_color);
+
+                                    ui.add_space(12.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!("{:.0}% used", pct * 100.0))
+                                                .small()
+                                                .color(muted_c),
+                                        );
+                                        let btn_w = 78.0;
+                                        let spacer = (ui.available_width() - btn_w).max(8.0);
+                                        ui.add_space(spacer);
+                                        if primary_button(ui, Icon::Play, "Scan", accent_c) {
+                                            self.start_scan(d.root);
+                                        }
+                                    });
+                                });
+                            });
+
+                        if (idx + 1) % cols == 0 {
+                            ui.end_row();
+                        }
+                    }
+                });
         });
     }
 
@@ -768,7 +786,7 @@ impl SpaceAnalysisApp {
         let mut action_open: Option<String> = None;
         let mut action_copy: Option<String> = None;
 
-        egui::ScrollArea::both().show(ui, |ui| {
+        egui::ScrollArea::vertical().show(ui, |ui| {
             let Some(tree) = self.tree.clone() else { return };
             let root_id = tree.root_id;
             self.render_tree_node(
@@ -787,6 +805,19 @@ impl SpaceAnalysisApp {
 
         if let Some(id) = action_select {
             self.selected_id = Some(id);
+            if let Some(tree) = &self.tree {
+                if let Some(node) = tree.node(id) {
+                    let target_zoom = if node.is_dir {
+                        id
+                    } else {
+                        node.parent.unwrap_or(tree.root_id)
+                    };
+                    if self.zoom_root_id != target_zoom {
+                        self.zoom_root_id = target_zoom;
+                        self.invalidate_caches();
+                    }
+                }
+            }
         }
         if let Some(id) = action_zoom {
             self.zoom_root_id = id;
@@ -843,73 +874,96 @@ impl SpaceAnalysisApp {
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.add_space(depth as f32 * 14.0);
+            let right_col_w = 158.0_f32;
+            let total_w = ui.available_width();
+            let left_col_w = (total_w - right_col_w - 6.0).max(80.0);
 
-            if node.is_dir && !node.children.is_empty() {
-                let chev = if is_expanded {
-                    Icon::ChevronDown
-                } else {
-                    Icon::ChevronRight
-                };
-                if icon_button(ui, chev, 10.0, muted_c, "") {
-                    if is_expanded {
-                        self.expanded_dirs.remove(&node_id);
+            // Left truncated column (indent + chevron + icon + name)
+            ui.allocate_ui_with_layout(
+                Vec2::new(left_col_w, 20.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_clip_rect(ui.available_rect_before_wrap());
+                    ui.add_space(depth as f32 * 14.0);
+
+                    if node.is_dir && !node.children.is_empty() {
+                        let chev = if is_expanded {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        };
+                        if icon_button(ui, chev, 10.0, muted_c, "") {
+                            if is_expanded {
+                                self.expanded_dirs.remove(&node_id);
+                            } else {
+                                self.expanded_dirs.insert(node_id);
+                            }
+                        }
                     } else {
-                        self.expanded_dirs.insert(node_id);
+                        ui.add_space(16.0);
                     }
-                }
-            } else {
-                ui.add_space(16.0);
-            }
 
-            if node.is_dir {
-                icon_widget(ui, Icon::Folder, 14.0, folder_c);
-            } else {
-                icon_widget(ui, Icon::File, 14.0, cat_c);
-            }
+                    if node.is_dir {
+                        icon_widget(ui, Icon::Folder, 14.0, folder_c);
+                    } else {
+                        icon_widget(ui, Icon::File, 14.0, cat_c);
+                    }
 
-            let sel = ui.selectable_label(is_selected, &node.name);
-            if sel.clicked() {
-                *action_select = Some(node_id);
-            }
-            if sel.double_clicked() && node.is_dir {
-                *action_zoom = Some(node_id);
-            }
+                    let sel = ui.add(
+                        egui::SelectableLabel::new(is_selected, &node.name),
+                    );
+                    if sel.clicked() {
+                        *action_select = Some(node_id);
+                    }
+                    if sel.double_clicked() && node.is_dir {
+                        *action_zoom = Some(node_id);
+                    }
 
-            let full_path = tree.full_path(node_id);
-            sel.context_menu(|ui| {
-                if node.is_dir && ui.button("Zoom Treemap Here").clicked() {
-                    *action_zoom = Some(node_id);
-                    ui.close_menu();
-                }
-                if ui.button("Open in Explorer").clicked() {
-                    *action_open = Some(full_path.clone());
-                    ui.close_menu();
-                }
-                if ui.button("Copy Path").clicked() {
-                    *action_copy = Some(full_path.clone());
-                    ui.close_menu();
-                }
-                if node.parent.is_some() && ui.button("Move to Recycle Bin").clicked() {
-                    *action_delete = Some(node_id);
-                    ui.close_menu();
-                }
-            });
+                    let full_path = tree.full_path(node_id);
+                    sel.context_menu(|ui| {
+                        if node.is_dir && ui.button("Zoom Treemap Here").clicked() {
+                            *action_zoom = Some(node_id);
+                            ui.close_menu();
+                        }
+                        if ui.button("Open in Explorer").clicked() {
+                            *action_open = Some(full_path.clone());
+                            ui.close_menu();
+                        }
+                        if ui.button("Copy Path").clicked() {
+                            *action_copy = Some(full_path.clone());
+                            ui.close_menu();
+                        }
+                        if node.parent.is_some() && ui.button("Move to Recycle Bin").clicked() {
+                            *action_delete = Some(node_id);
+                            ui.close_menu();
+                        }
+                    });
+                },
+            );
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(format!("{:>4.1}%", pct)).small().color(muted_c));
-                ui.label(egui::RichText::new(format_bytes(node.size)).small().strong());
+            // Right fixed-width metrics column (bar + size + %)
+            ui.allocate_ui_with_layout(
+                Vec2::new(right_col_w, 20.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{:>4.1}%", pct))
+                            .small()
+                            .color(muted_c),
+                    );
+                    ui.label(egui::RichText::new(format_bytes(node.size)).small().strong());
 
-                let bar_w = 46.0;
-                let (bar_rect, _) =
-                    ui.allocate_exact_size(Vec2::new(bar_w, 6.0), egui::Sense::hover());
-                ui.painter().rect_filled(bar_rect, 3.0_f32, elev_c);
-                let fill_w = (bar_w * (pct as f32 / 100.0)).clamp(0.0, bar_w);
-                let fill_rect =
-                    egui::Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, 6.0));
-                let bar_color = if node.is_dir { accent_c } else { cat_c };
-                ui.painter().rect_filled(fill_rect, 3.0_f32, bar_color);
-            });
+                    let bar_w = 42.0;
+                    let (bar_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(bar_w, 6.0), egui::Sense::hover());
+                    ui.painter().rect_filled(bar_rect, 3.0_f32, elev_c);
+                    let fill_w = (bar_w * (pct as f32 / 100.0)).clamp(0.0, bar_w);
+                    let fill_rect =
+                        egui::Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, 6.0));
+                    let bar_color = if node.is_dir { accent_c } else { cat_c };
+                    ui.painter().rect_filled(fill_rect, 3.0_f32, bar_color);
+                },
+            );
         });
 
         if node.is_dir && is_expanded {
