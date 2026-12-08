@@ -1,0 +1,21 @@
+[target.x86_64-pc-windows-gnu]
+rustflags = [
+    "-C", "link-arg=-Wl,-Bstatic",
+    "-C", "link-arg=-lgcc",
+    "-C", "link-arg=-lpthread",
+    "-C", "link-arg=-Wl,-Bdynamic",
+]
+
+[target.x86_64-pc-windows-gnullvm]
+linker = "rust-lld.exe"
+rustflags = [
+    "-C", "linker-flavor=ld.lld",
+    "-L", "target/gnullvm_libs",
+    "-L", "C:\\Users\\dongnd\\.rustup\\toolchains\\stable-x86_64-pc-windows-gnu\\lib\\rustlib\\x86_64-pc-windows-gnu\\lib\\self-contained",
+    "-C", "link-arg=C:\\Users\\dongnd\\.rustup\\toolchains\\stable-x86_64-pc-windows-gnu\\lib\\rustlib\\x86_64-pc-windows-gnu\\lib\\self-contained\\crt2.o",
+    "-C", "link-arg=-Bstatic",
+    "-C", "link-arg=-lgcc",
+    "-C", "link-arg=-lgcc_eh",
+    "-C", "link-arg=-lpthread",
+    "-C", "link-arg=-Bdynamic",
+]

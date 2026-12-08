@@ -1,0 +1,23 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+
+# Compiled binaries & debug symbols
+*.exe
+*.pdb
+*.dll
+*.lib
+assets/icon_res.o
+
+# Runtime user config & exported reports
+space_analysis_theme.json
+space_analysis.csv
+space_report.html
+snapshot.json
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
